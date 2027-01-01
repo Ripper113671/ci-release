@@ -1,0 +1,559 @@
+from dataclasses import fields
+import os
+
+import flet as ft
+import flet.canvas as cv
+
+from gui.icons import icon as pixel_icon
+
+BG = "#06070A"
+PANEL = "#10141B"
+CARD = "#0F141C"
+FIELD = "#0B0F15"
+HOVER = "#1A212B"
+OUTLINE = "#1B222C"
+BORDER = "#232B36"
+EDGE = "#2C3542"
+DIVIDER = "#1C232D"
+TEXT = "#E8EDF6"
+SOFT = "#C7D0DD"
+MUTED = "#9AA5B6"
+FAINT = "#78828F"
+BLUE = "#3B82F6"
+RED = "#E0443F"
+GREEN = "#3DDC97"
+AMBER = "#F5C451"
+SILVER = "#BCC3CE"
+BRAND_BLUE = ("#86C8FF", "#4CA9FF")
+BRAND_RED = ("#FF8B80", "#FF5B4D")
+SELECTED = ft.Colors.with_opacity(0.14, BLUE)
+MONO = "monospace"
+CJK_FONT = "Noto Sans CJK SC"
+# One physical font serves both renderers. Flet's web client resolves a relative asset against
+# the page root (/assets/fonts/...); the desktop client resolves the same path under assets_dir.
+FONT_ASSETS = {CJK_FONT: "assets/fonts/NotoSansCJKsc-Regular.otf"}
+DESKTOP_FONT_ASSETS = FONT_ASSETS
+CONTROL_HEIGHT = 34
+TOUCH_HEIGHT = 44
+CONTROL_PADDING = ft.Padding(12, 8, 12, 8)
+CONTROL_RADIUS = 8
+MENU_ROW = 48   # at least one dropdown row, padding shared
+SEARCH_FROM = 13   # a typeable box opens only from its arrow; a shorter list is a menu a click opens
+GAP = 12
+SIDEBAR_WIDTH = 254
+SESSION_WIDTH = 360
+# A window narrower than this (a phone) shows one panel at a time and a bottom tab bar (docs/gui.md, Phones).
+COMPACT_WIDTH = 760
+compact = False
+# Flutter's default density on a desktop is compact, which takes 8 px off a text field (VisualDensity
+# .defaultDensityForPlatform); gui/main.py sets it from the page's platform.
+field_density = 8.0
+
+
+def app_font_family() -> str | None:
+    """The active language pack's font, or Flutter's default for English."""
+    from pokeldn.app.i18n import font_family
+    return font_family()
+
+
+def text_style(**kwargs) -> ft.TextStyle:
+    """A TextStyle with the bundled CJK font available as both primary and fallback.
+
+    Flutter Web downloads Noto fallback slices on demand when a style has no CJK-capable
+    family. A no-CDN build has no such slices, so every failed lookup repeats on the next
+    layout and can stall a phone WebView. Keeping the bundled font on every explicit style
+    avoids those requests entirely.
+    """
+    if kwargs.get("font_family") is None:
+        kwargs["font_family"] = app_font_family()
+    kwargs.setdefault("font_family_fallback", [CJK_FONT])
+    return ft.TextStyle(**kwargs)
+
+
+def app_theme() -> ft.Theme:
+    return ft.Theme(
+        font_family=app_font_family(),
+        text_theme=ft.TextTheme(**{f.name: text_style()
+                                   for f in fields(ft.TextTheme)}),
+        color_scheme_seed=BLUE,
+        color_scheme=ft.ColorScheme(primary=BLUE, secondary=BLUE, surface=PANEL, on_surface=TEXT,
+                                    error=RED, outline=BORDER, surface_container_highest=FIELD),
+        divider_color=DIVIDER,
+        card_theme=ft.CardTheme(margin=0),
+        scrollbar_theme=ft.ScrollbarTheme(thickness=6, radius=3,
+                                          thumb_color=ft.Colors.with_opacity(0.2, "#FFFFFF")),
+        tooltip_theme=ft.TooltipTheme(decoration=ft.BoxDecoration(bgcolor=HOVER, border_radius=8),
+                                      text_style=text_style(color=TEXT, size=12)),
+    )
+
+
+def text(value: str, size: float = 13, color: str = TEXT, weight=None, **kwargs) -> ft.Text:
+    kwargs.setdefault("style", text_style(height=1.4))
+    return ft.Text(value, size=size, color=color, weight=weight, **kwargs)
+
+
+def control_height() -> float:
+    """Larger controls on a phone; the desktop density stays as designed."""
+    return TOUCH_HEIGHT if compact else CONTROL_HEIGHT
+
+
+def backdrop(content: ft.Control) -> ft.Container:
+    """The window behind the glass: a dim checkerboard."""
+    return ft.Container(content, expand=True, bgcolor=BG, padding=GAP,
+                        image=ft.DecorationImage(src="grid.png", repeat=ft.ImageRepeat.REPEAT, scale=2,
+                                                 alignment=ft.Alignment.TOP_LEFT))
+
+
+def glass(content: ft.Control, radius: float = 20, **kwargs) -> ft.Container:
+    """Liquid Glass: the layer of navigation and controls that floats above the content, never the content itself."""
+    # One colour on all four sides: Flutter leaves the corners of a mixed-colour border square.
+    if compact or os.environ.get("POKELDN_PLATFORM") == "android":
+        # A full-panel BackdropFilter is a phone's or tablet's most expensive paint; a translucent surface keeps
+        # the look and scrolls at a usable frame rate (examples/android).
+        return ft.Container(
+            content, border_radius=radius, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            gradient=ft.LinearGradient(begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
+                                       colors=[ft.Colors.with_opacity(0.94, "#26262A"),
+                                               ft.Colors.with_opacity(0.90, "#18181B")]),
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.1, "#FFFFFF")),
+            **kwargs)
+    return ft.Container(
+        content, blur=ft.Blur(30, 30), border_radius=radius, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        gradient=ft.LinearGradient(begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
+                                   colors=[ft.Colors.with_opacity(0.72, "#26262A"),
+                                           ft.Colors.with_opacity(0.64, "#18181B")]),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.1, "#FFFFFF")),
+        **kwargs)
+
+
+def surface(content: ft.Control, *, bgcolor: str = CARD, radius: float = 14, **kwargs) -> ft.Container:
+    """A solid surface in the content layer."""
+    return ft.Container(content, bgcolor=bgcolor, border_radius=radius, **kwargs)
+
+
+def panel(content: ft.Control, width: float | None = None, expand=None, padding=0) -> ft.Container:
+    return glass(ft.Container(content, padding=padding), width=width, expand=expand)
+
+
+TOOLBAR_ITEM = 32   # the icon buttons are this size
+TOOLBAR_INSET = 4
+
+
+class Panes:
+    """A page's panels: side by side on a computer; on a phone one at a time, picked by name on a
+    switcher above them. `show` brings one forward, as choosing a tool brings its options."""
+
+    def __init__(self, *panes: tuple[str, str, ft.Control]):
+        self.panes = list(panes)
+        self.index = 0
+        self.on_show = None
+        if not compact:
+            self.control = ft.Row([p[2] for p in panes], spacing=GAP, expand=True,
+                                  vertical_alignment=ft.CrossAxisAlignment.STRETCH)
+            return
+        # Every pane stays on the page, hidden or not: a view updates its panes while another shows.
+        self.holders = [ft.Container(pane, expand=True, visible=i == 0) for i, (_, _, pane) in enumerate(panes)]
+        for _, _, pane in panes:
+            pane.width, pane.expand = None, True
+        self.switcher = ft.Container()
+        self.control = ft.Column([self.switcher, *self.holders], spacing=8, expand=True)
+        self._render()
+
+    def _render(self) -> None:
+        self.switcher.content = notch(segmented([(str(i), title, icon) for i, (title, icon, _) in enumerate(self.panes)],
+                                                str(self.index), lambda value: self.show(int(value))))
+
+    def show(self, index: int, update: bool = True) -> None:
+        if not compact or not 0 <= index < len(self.holders) or index == self.index:
+            return
+        self.index = index
+        for i, holder in enumerate(self.holders):
+            holder.visible = i == index
+        self._render()
+        if update and self.control.page:
+            self.control.update()
+        if self.on_show is not None:
+            self.on_show(index)
+
+
+def notch(*controls: ft.Control) -> ft.Row:
+    """A small glass toolbar centred over the content; its groups are split by hairlines.
+    Its corners are concentric with its items': outer radius = item radius + the even inset."""
+    items: list[ft.Control] = []
+    for control in controls:
+        if items:
+            items.append(ft.Container(width=1, height=18, bgcolor=ft.Colors.with_opacity(0.12, "#FFFFFF")))
+        items.append(control)
+    row = ft.Row(items, spacing=8, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+    return ft.Row([glass(ft.Container(row, padding=TOOLBAR_INSET), radius=TOOLBAR_ITEM / 2 + TOOLBAR_INSET)],
+                  alignment=ft.MainAxisAlignment.CENTER)
+
+
+def panel_header(title: str, *actions: ft.Control) -> ft.Container:
+    return ft.Container(
+        ft.Row([text(title, 15, weight=ft.FontWeight.W_600, expand=True), ft.Row(list(actions), spacing=2)],
+               alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        padding=ft.Padding(18, 14, 12, 6))
+
+
+def section(title: str, body: ft.Control | None = None, trailing: ft.Control | None = None) -> ft.Column:
+    """A titled group inside a glass panel: the spacing separates it, no box."""
+    head: list[ft.Control] = [text(title, 12, MUTED, weight=ft.FontWeight.W_600, expand=True)]
+    if trailing:
+        head.append(trailing)
+    return ft.Column([ft.Row(head, spacing=8), *([body] if body else [])], spacing=8, tight=True)
+
+
+def grid_rows(tiles: list[ft.Control], columns: int = 2, spacing: float = 6) -> list[ft.Control]:
+    """Tiles in rows of `columns`; the tiles of a row share its tallest tile's height."""
+    rows = []
+    for i in range(0, len(tiles), columns):
+        cells = tiles[i:i + columns]
+        for cell in cells:
+            cell.expand = 1
+        cells += [ft.Container(expand=1) for _ in range(columns - len(cells))]
+        rows.append(ft.Row(cells, spacing=spacing, intrinsic_height=True,
+                           vertical_alignment=ft.CrossAxisAlignment.STRETCH))
+    return rows
+
+
+def grid(tiles: list[ft.Control], columns: int = 2, spacing: float = 6) -> ft.Column:
+    return ft.Column(grid_rows(tiles, columns, spacing), spacing=spacing, tight=True)
+
+
+def card(title: str, body: ft.Control | None = None, description: str = "",
+         trailing: ft.Control | None = None, tip: str = "") -> ft.Container:
+    head = [text(title, 13, weight=ft.FontWeight.W_600, expand=True)]
+    if tip:
+        head.append(pixel_icon("circle-info", color=FAINT, tooltip=tip))
+    if trailing:
+        head.append(trailing)
+    rows: list[ft.Control] = [ft.Row(head, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)]
+    if description:
+        rows.append(text(description, 12, MUTED))
+    if body:
+        rows.append(body)
+    return surface(ft.Container(ft.Column(rows, spacing=10, tight=True,
+                                         horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                                padding=16))
+
+
+def dialog(**kwargs) -> ft.AlertDialog:
+    content = kwargs.get("content")
+    if compact and isinstance(content, ft.Container) and (content.width or 0) > 280:
+        content.width = None     # a phone's dialog is as wide as the screen allows
+    if compact:
+        kwargs.setdefault("inset_padding", ft.Padding(14, 24, 14, 24))
+        kwargs.setdefault("actions_overflow_button_spacing", 8)
+    return ft.AlertDialog(bgcolor=PANEL, elevation=24,
+                          shape=ft.RoundedRectangleBorder(
+                              radius=20, side=ft.BorderSide(1, ft.Colors.with_opacity(0.08, "#FFFFFF"))),
+                          barrier_color=ft.Colors.with_opacity(0.6, "#000000"), **kwargs)
+
+
+def _border(color: str = "") -> dict:
+    flat = ft.OutlineInputBorder(border_radius=CONTROL_RADIUS, side=ft.BorderSide(1, color or ft.Colors.TRANSPARENT))
+    return {ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=CONTROL_RADIUS,
+                                                           side=ft.BorderSide(1.5, color or BLUE)),
+            ft.ControlState.DISABLED: flat, ft.ControlState.DEFAULT: flat}
+
+
+def mark_invalid(control: ft.TextField, invalid: bool) -> None:
+    """A red border with no message: an empty `error` keeps Flet's message line, which squeezes a fixed-height field."""
+    control.border = _border(RED if invalid else "")
+
+
+def field(label: str = "", value: str = "", hint: str = "", mono: bool = False, digits: bool = False,
+          limit: int = 0, **kwargs) -> ft.TextField:
+    """`digits` takes 0-9 only; `limit` caps the length. Both are one regex over the whole value:
+    Flet's max_length squeezes a fixed-height field into wrapping, and its filter refuses a whole edit."""
+    if digits or limit:
+        count = f"{{0,{limit}}}" if limit else "*"
+        kwargs.setdefault("input_filter", ft.InputFilter(f"^{'[0-9]' if digits else '.'}{count}$"))
+    if digits:
+        kwargs.setdefault("keyboard_type", ft.KeyboardType.NUMBER)
+    style = text_style(size=13, color=TEXT, font_family=MONO if mono else None)
+    height = control_height()
+    kwargs.setdefault("size_constraints", ft.BoxConstraints(min_height=height))
+    kwargs.setdefault("content_padding", CONTROL_PADDING)
+    if compact and not kwargs.get("multiline") and not label and "height" not in kwargs:
+        # On a phone the touch-sized box is the control's outer size: keep it as a size, not a strut,
+        # so the field stays tappable when an error or helper appears.
+        kwargs["height"] = height
+        kwargs["fit_parent_size"] = True
+    if not kwargs.get("multiline") and not label and "height" not in kwargs:
+        # A forced line height, never a height: Flet wraps a sized field in a SizedBox, and an error that
+        # adds or drops it rebuilds the input, which then loses focus mid-word.
+        line = height - kwargs["content_padding"].top - kwargs["content_padding"].bottom + field_density
+        kwargs.setdefault("strut_style", ft.StrutStyle(size=13, height=line / 13, force_strut_height=True))
+    return ft.TextField(value=value, label=label or None, hint_text=hint or None, text_style=style,
+                        label_style=text_style(size=12, color=MUTED), dense=True,
+                        hint_style=text_style(size=13, color=FAINT), bgcolor=FIELD, filled=True,
+                        border=_border(), cursor_color=BLUE,
+                        text_vertical_align=ft.VerticalAlignment.CENTER, **kwargs)
+
+
+def dropdown(options: list[tuple[str, str]], value: str | None, on_select=None, **kwargs) -> ft.Dropdown:
+    # menu_height fixes the menu's height: a short list fills it with blank rows. No options yet means filled later.
+    if options and len(options) * MENU_ROW < kwargs.get("menu_height", 0):
+        del kwargs["menu_height"]
+    if on_select and kwargs.get("editable"):
+        chosen = on_select
+
+        def on_select(e):
+            # Enter on typed text selects nothing: value None. Take the option it names, or ignore it.
+            if e.control.value is None:
+                typed = (getattr(e.control, "text", "") or "").strip().casefold()
+                e.control.value = next((o.key for o in getattr(e.control, "options", ())
+                                        if typed and (o.text or "").casefold() == typed), None)
+                if e.control.value is None:
+                    return
+                e.control.update()
+            chosen(e)
+    box = ft.Dropdown(value=value, options=[ft.DropdownOption(key=k, text=t) for k, t in options],
+                      on_select=on_select, dense=True, filled=True, bgcolor=FIELD, border=_border(),
+                      text_size=13, text_style=text_style(),
+                      expand=True, height=control_height(), content_padding=CONTROL_PADDING,
+                      trailing_icon=pixel_icon("chevron-down", color=MUTED),
+                      selected_trailing_icon=pixel_icon("chevron-up", color=BLUE),
+                      menu_style=ft.MenuStyle(bgcolor=PANEL, shape=ft.RoundedRectangleBorder(radius=10)),
+                      **kwargs)
+    if options and kwargs.get("editable"):
+        fit_search(box)
+    return box
+
+
+def fit_search(box: ft.Dropdown, searchable: bool = True) -> None:
+    """Call after setting a searchable box's options: a short list becomes a menu a click opens."""
+    box.editable = box.enable_filter = searchable and len(box.options) >= SEARCH_FROM
+
+
+def labeled_control(label: str, control: ft.Control, **kwargs) -> ft.Column:
+    return ft.Column([ft.Container(text(label, 11, MUTED),
+                                   alignment=ft.Alignment.CENTER_LEFT), control],
+                     spacing=4, tight=True, **kwargs)
+
+
+def pill_button(label: str, on_click=None, tooltip: str = "") -> ft.Control:
+    """A small capsule on a label line, beside the fields it fills."""
+    return ft.TextButton(label, on_click=on_click, tooltip=tooltip or None, height=20,
+                         style=ft.ButtonStyle(color=BLUE, bgcolor=ft.Colors.with_opacity(0.12, BLUE),
+                                              overlay_color=ft.Colors.with_opacity(0.12, BLUE),
+                                              padding=ft.Padding(7, 0, 7, 0), shape=ft.StadiumBorder(),
+                                              visual_density=ft.VisualDensity.COMPACT,
+                                              text_style=text_style(size=11, weight=ft.FontWeight.W_600)))
+
+
+class _Button(ft.Button):
+    def before_update(self):
+        super().before_update()
+        if isinstance(self.icon, ft.Image):   # a pixel icon is an image: it takes the label's colour by hand
+            colors = self.style.color
+            self.icon.color = colors[ft.ControlState.DISABLED if self.disabled else ft.ControlState.DEFAULT]
+
+
+def button(label: str, on_click=None, icon=None, color: str = BLUE, filled: bool = True,
+           **kwargs) -> ft.Button:
+    """A capsule. Filled carries the colour and is the one likely action in a view; the rest are not filled."""
+    ink = "#FFFFFF" if filled else TEXT
+    style = ft.ButtonStyle(
+        bgcolor={ft.ControlState.DISABLED: ft.Colors.with_opacity(0.05, "#FFFFFF"),
+                 ft.ControlState.DEFAULT: color if filled else ft.Colors.with_opacity(0.09, "#FFFFFF")},
+        color={ft.ControlState.DISABLED: FAINT, ft.ControlState.DEFAULT: ink},
+        shape=ft.RoundedRectangleBorder(radius=8), padding=ft.Padding(16, 8, 16, 8),
+        side={ft.ControlState.FOCUSED: ft.BorderSide(2, ft.Colors.with_opacity(0.6, BLUE)),
+              ft.ControlState.DEFAULT: ft.BorderSide(0, ft.Colors.TRANSPARENT)},
+        text_style=text_style(size=13, weight=ft.FontWeight.W_600),
+        overlay_color={ft.ControlState.DEFAULT: ft.Colors.TRANSPARENT,
+                       ft.ControlState.HOVERED: ft.Colors.with_opacity(0.08, "#FFFFFF"),
+                       ft.ControlState.PRESSED: ft.Colors.with_opacity(0.14, "#000000")},
+        elevation=0, shadow_color=ft.Colors.TRANSPARENT)
+    kwargs.setdefault("height", control_height())
+    return _Button(label, icon=pixel_icon(icon, color=ink) if icon else None, on_click=on_click,
+                   style=style, elevation=0, **kwargs)
+
+
+def secondary_button(label: str, on_click=None, icon=None, **kwargs) -> ft.Button:
+    return button(label, on_click, icon, filled=False, **kwargs)
+
+
+def link_button(label: str, on_click=None) -> ft.TextButton:
+    return ft.TextButton(label, on_click=on_click, height=control_height(),
+                         style=ft.ButtonStyle(color=BLUE, padding=ft.Padding(10, 6, 10, 6),
+                                              shape=ft.StadiumBorder(),
+                                              text_style=text_style(),
+                                              overlay_color=ft.Colors.with_opacity(0.08, BLUE)))
+
+
+def icon_button(icon, on_click=None, tooltip: str = "", color: str = MUTED, **kwargs) -> ft.IconButton:
+    size = TOUCH_HEIGHT if compact else 32
+    return ft.IconButton(pixel_icon(icon, color=color), tooltip=tooltip or None,
+                         on_click=on_click, width=size, height=size,
+                         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=7),
+                                              overlay_color=ft.Colors.with_opacity(0.08, "#FFFFFF")),
+                         **kwargs)
+
+
+def switch(value: bool, on_change) -> ft.Switch:
+    return ft.Switch(value=value, height=control_height(), padding=0,
+                     active_color="#FFFFFF", active_track_color=BLUE,
+                     inactive_thumb_color="#FFFFFF", inactive_track_color="#3A3A3C",
+                     track_outline_color={ft.ControlState.DEFAULT: ft.Colors.TRANSPARENT},
+                     overlay_color={ft.ControlState.DEFAULT: ft.Colors.TRANSPARENT,
+                                    ft.ControlState.HOVERED: ft.Colors.TRANSPARENT,
+                                    ft.ControlState.PRESSED: ft.Colors.TRANSPARENT,
+                                    ft.ControlState.FOCUSED: ft.Colors.with_opacity(0.18, BLUE)},
+                     splash_radius=16,
+                     on_change=on_change)
+
+
+def badge(label: str, color: str = MUTED, icon: str = "circle-info") -> ft.Row:
+    return ft.Row([pixel_icon(icon, size=12, color=color), text(label, 12, SOFT)],
+                  spacing=6, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+
+def tinted(control: ft.Control, colors: tuple[str, ...]) -> ft.ShaderMask:
+    """The control's opaque pixels painted with a diagonal gradient, such as a brand gradient over pixel icons."""
+    return ft.ShaderMask(content=control, blend_mode=ft.BlendMode.SRC_IN,
+                         shader=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT,
+                                                  colors=list(colors)))
+
+
+def chip(label: str, icon: str | None = None, color: str = MUTED) -> ft.Container:
+    """A small capsule holding a fact: an icon in its colour and a label."""
+    row = [pixel_icon(icon, size=12, color=color)] if icon else []
+    row.append(text(label, 12, SOFT, weight=ft.FontWeight.W_500))
+    return ft.Container(ft.Row(row, spacing=6, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        padding=ft.Padding(10, 3, 10, 3), border_radius=999,
+                        bgcolor=ft.Colors.with_opacity(0.06, "#FFFFFF"))
+
+
+def segmented(options: list[tuple[str, str, str]], value: str, on_change, wrap: bool = False) -> ft.Row:
+    """The capsule switcher (Basic / Advanced); it sits on the glass toolbar. `wrap` lets a long one break
+    onto a second line: each capsule is then sized by its padding, since a centred one fills the line."""
+    row = ft.Row(spacing=0, tight=True, wrap=wrap, run_spacing=4)
+    height = TOUCH_HEIGHT if compact else TOOLBAR_ITEM
+    size = {"height": height, "padding": ft.Padding(12, 0, 14, 0),
+            "alignment": ft.Alignment.CENTER}
+
+    def render(selected):
+        row.controls = [
+            ft.Container(ft.Row([
+                pixel_icon(icon, color=BLUE if key == selected else FAINT),
+                text(label, 12, TEXT if key == selected else MUTED, weight=ft.FontWeight.W_600),
+            ], spacing=6, tight=True), border_radius=height / 2, **size,
+                bgcolor=ft.Colors.with_opacity(0.14, "#FFFFFF") if key == selected else None,
+                on_click=lambda e, k=key: pick(k))
+            for key, label, icon in options]
+
+    def pick(key):
+        render(key)
+        row.update()
+        on_change(key)
+
+    render(value)
+    return row
+
+
+def update_own(control: ft.Control) -> None:
+    """Sends control's own properties and its direct children's, without walking deeper."""
+    children = [value for f in fields(control) if not f.name.startswith("_")
+                for value in (lambda v: v if isinstance(v, list) else [v])(getattr(control, f.name, None))
+                if isinstance(value, ft.BaseControl) and not value.is_isolated()]
+    for child in children:
+        child._isolated = True
+    try:
+        control.update()
+    finally:
+        for child in children:
+            del child._isolated
+
+
+def fade(scrollable: ft.ScrollableControl, size: float = 24) -> ft.Control:
+    """The scrollable, its top and bottom edges fading out over size px while content lies beyond them."""
+    if compact:
+        # ShaderMask saves the whole scrolling layer every frame; on a phone the plain edge is cheaper.
+        return scrollable
+    edges = {"height": 0.0, "top": False, "bottom": False}
+    mask = ft.ShaderMask(content=scrollable, blend_mode=ft.BlendMode.DST_IN, expand=scrollable.expand,
+                         shader=ft.LinearGradient(colors=["#FFFFFFFF", "#FFFFFFFF"]))
+
+    def paint() -> bool:
+        stop = min(size / edges["height"], 0.5) if edges["height"] else 0.0
+        clear, solid = "#00FFFFFF", "#FFFFFFFF"
+        shader = ft.LinearGradient(begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
+                                   colors=[clear if edges["top"] else solid, solid, solid,
+                                           clear if edges["bottom"] else solid],
+                                   stops=[0, stop, 1 - stop, 1])
+        changed = shader != mask.shader
+        mask.shader = shader
+        return changed
+
+    # A scroll or size event otherwise ends in Flet's automatic update of the whole page: on a phone,
+    # where a run shares the interpreter, an auto-scrolling log cost 72 ms per line (examples/android).
+    def resized(e) -> None:
+        ft.context.disable_auto_update()
+        edges["height"] = e.height
+        if paint():
+            mask.update()
+
+    previous = scrollable.on_scroll
+
+    def scrolled(e) -> None:
+        ft.context.disable_auto_update()
+        top, bottom = e.pixels > e.min_scroll_extent + 1, e.pixels < e.max_scroll_extent - 1
+        if (top, bottom) != (edges["top"], edges["bottom"]):
+            edges["top"], edges["bottom"] = top, bottom
+            if paint():
+                mask.update()
+        if previous:
+            previous(e)
+
+    scrollable.on_scroll = scrolled
+    # Flet samples both every 10 ms; each sample is a message to Python and back.
+    scrollable.scroll_interval = max(scrollable.scroll_interval or 0, 100)
+    mask.size_change_interval = 100
+    mask.on_size_change = resized
+    paint()
+    return mask
+
+
+def step_list(steps: list[str]) -> ft.Column:
+    rows = []
+    for index, step in enumerate(steps):
+        first, last = index == 0, index == len(steps) - 1
+        lead = 22 if first else 0
+        gap = 0 if last else 14
+
+        def resize(e, initial=first, final=last, top=lead, bottom=gap):
+            center = top + (e.height - top - bottom) / 2
+            stroke = ft.Paint(color=MUTED, stroke_width=1, style=ft.PaintingStyle.STROKE)
+            shapes = [cv.Circle(9, center, 4,
+                                paint=ft.Paint(color=MUTED, stroke_width=1.5, style=ft.PaintingStyle.STROKE))]
+            if initial:
+                end = center - 7
+                shapes.append(cv.Line(9, 0, 9, end, paint=ft.Paint(
+                    stroke_width=1, style=ft.PaintingStyle.STROKE,
+                    gradient=ft.PaintLinearGradient(begin=ft.Offset(9, 0), end=ft.Offset(9, end),
+                                                   colors=[ft.Colors.with_opacity(0, MUTED), MUTED]))))
+            ranges = ([] if initial else [(0, center - 7)])
+            if not final:
+                ranges.append((center + 7, e.height))
+            for start, end in ranges:
+                y = start
+                while y < end:
+                    shapes.append(cv.Line(9, y, 9, min(y + 3, end), paint=stroke))
+                    y += 7
+            e.control.shapes = shapes
+            e.control.update()
+
+        rows.append(ft.Row([
+            cv.Canvas([], width=18, on_resize=resize),
+            ft.Container(text(step, 13), expand=True, padding=ft.Padding(0, lead, 0, gap)),
+        ], spacing=10, intrinsic_height=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH))
+    return ft.Column(rows, spacing=0, tight=True)
+
+
+def image_src(data: bytes) -> bytes | str:
+    """An image's bytes as an ft.Image src."""
+    return data

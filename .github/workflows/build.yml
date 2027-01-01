@@ -1,0 +1,206 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Build target"
+        required: true
+        default: windows
+        type: choice
+        options:
+          - windows
+          - macos
+          - android
+          - all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: inputs.target == 'windows' || inputs.target == 'all'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            gui/requirements.txt
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - name: Use stable firmware
+        shell: bash
+        run: |
+          mkdir -p gui/firmware
+          cp firmware/stable/1.7.0/pokeldn-radio*.bin gui/firmware/
+      - name: Install
+        run: python -m pip install -r gui/requirements.txt
+      - name: Compile PyInstaller bootloader
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: "1"
+        run: |
+          $version = python -c "import PyInstaller; print(PyInstaller.__version__)"
+          python -m pip install --force-reinstall --no-deps --no-cache-dir --no-binary pyinstaller "pyinstaller==$version"
+      - name: Restore Flet client
+        id: client
+        uses: actions/cache@v6
+        with:
+          path: |
+            gui/client/*
+            !gui/client/flet
+          key: flet-client-${{ runner.os }}-${{ hashFiles('requirements.txt', 'gui/requirements.txt', 'gui/flet_client.py', 'scripts/build_client.py', 'gui/flet_drop/**') }}
+      - name: Restore Unicorn
+        id: unicorn
+        uses: actions/cache@v6
+        with:
+          path: |
+            gui/unicorn/lib
+            gui/unicorn/pokeldn-unicorn
+          key: unicorn-${{ runner.os }}-${{ hashFiles('requirements.txt', 'scripts/build_unicorn.py') }}
+      - name: Read Flutter version
+        if: steps.client.outputs.cache-hit != 'true'
+        id: flet
+        shell: bash
+        run: |
+          python -m flet_cli.cli --version --json > flet.json
+          echo "flutter=$(python -c "import json; print(json.load(open('flet.json'))['flutter'])")" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        if: steps.client.outputs.cache-hit != 'true'
+        with:
+          flutter-version: ${{ steps.flet.outputs.flutter }}
+          channel: stable
+          cache: true
+      - name: Build Flet client
+        if: steps.client.outputs.cache-hit != 'true'
+        run: python scripts/build_client.py
+      - name: Build Unicorn
+        if: steps.unicorn.outputs.cache-hit != 'true'
+        run: python scripts/build_unicorn.py
+      - name: Pack
+        run: python scripts/pack_app.py
+      - name: Verify app
+        run: python scripts/check_app.py dist/pokeforge/pokeforge.exe
+      - name: Archive app
+        run: Compress-Archive -Path dist/pokeforge -DestinationPath "pokeforge-windows-x64.zip"
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "-DAPP_ROOT=$PWD" installer/pokeldn.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item installer/pokeforge-setup.exe "pokeforge-windows-x64-setup.exe"
+
+  macos:
+    if: inputs.target == 'macos' || inputs.target == 'all'
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            gui/requirements.txt
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - name: Use stable firmware
+        shell: bash
+        run: |
+          mkdir -p gui/firmware
+          cp firmware/stable/1.7.0/pokeldn-radio*.bin gui/firmware/
+      - name: Install
+        run: python -m pip install -r gui/requirements.txt
+      - name: Restore Flet client
+        id: client
+        uses: actions/cache@v6
+        with:
+          path: |
+            gui/client/*
+            !gui/client/flet
+          key: flet-client-${{ runner.os }}-${{ hashFiles('requirements.txt', 'gui/requirements.txt', 'gui/flet_client.py', 'scripts/build_client.py', 'gui/flet_drop/**') }}
+      - name: Restore Unicorn
+        id: unicorn
+        uses: actions/cache@v6
+        with:
+          path: |
+            gui/unicorn/lib
+            gui/unicorn/pokeldn-unicorn
+          key: unicorn-${{ runner.os }}-${{ hashFiles('requirements.txt', 'scripts/build_unicorn.py') }}
+      - name: Read Flutter version
+        if: steps.client.outputs.cache-hit != 'true'
+        id: flet
+        shell: bash
+        run: |
+          python -m flet_cli.cli --version --json > flet.json
+          echo "flutter=$(python -c "import json; print(json.load(open('flet.json'))['flutter'])")" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        if: steps.client.outputs.cache-hit != 'true'
+        with:
+          flutter-version: ${{ steps.flet.outputs.flutter }}
+          channel: stable
+          cache: true
+      - name: Build Flet client
+        if: steps.client.outputs.cache-hit != 'true'
+        run: python scripts/build_client.py
+      - name: Build Unicorn
+        if: steps.unicorn.outputs.cache-hit != 'true'
+        run: python scripts/build_unicorn.py
+      - name: Pack
+        run: python scripts/pack_app.py
+      - name: Verify app
+        run: python scripts/check_app.py dist/pokeforge.app/Contents/MacOS/pokeforge
+      - name: Archive app
+        run: ditto -c -k --keepParent dist/pokeforge.app "pokeforge-macos-arm64.zip"
+
+  android:
+    if: inputs.target == 'android' || inputs.target == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            gui/requirements.txt
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c
+        with:
+          gradle-version: "9.5.1"
+      - name: Use stable firmware
+        shell: bash
+        run: |
+          mkdir -p gui/firmware
+          cp firmware/stable/1.7.0/pokeldn-radio*.bin gui/firmware/
+      - name: Install
+        run: python -m pip install -r gui/requirements.txt
+      - name: Fetch Unicorn source
+        run: python scripts/build_unicorn.py
+      - name: Build debug APK
+        env:
+          GRADLE: gradle
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          python examples/android/build.py
+          test -f examples/android/build/outputs/apk/debug/pokeldn-debug.apk

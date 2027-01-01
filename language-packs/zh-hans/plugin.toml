@@ -1,0 +1,12 @@
+# 简体中文语言包（pokeforge 极简版内置）
+id = "pokeldn-language-zh-hans"
+name = "简体中文"
+author = "pokeforge lite"
+api = 1
+locale = "zh-Hans"
+strings = "strings.toml"
+messages = "messages.toml"
+templates = "templates.toml"
+terms = "terms.toml"
+font_family = "Noto Sans CJK SC"
+description = "简体中文界面：游戏与交换工具、会话面板、电台页与设置页（Pokeforge 新版设计）。"

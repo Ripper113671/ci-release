@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-320 -320 640 640" role="img" aria-label="pokeforge">
+  <g fill="none" stroke="#f4f7fb" stroke-width="88" stroke-linecap="butt" stroke-linejoin="round">
+    <path d="M -70 -242 L -196 -170 Q -248 -142 -248 -84 L -248 58 Q -248 118 -202 150 L -52 242"/>
+    <path d="M 70 242 L 196 170 Q 248 142 248 84 L 248 -58 Q 248 -118 202 -150 L 52 -242"/>
+  </g>
+  <path d="M 0 -76 L 60 0 L 0 76 L -60 0 Z" fill="#f4f7fb"/>
+</svg>
